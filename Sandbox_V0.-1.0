@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Sandbox V0.-1.0 — Post‑Explosion</title>
+  <style>
+    html,body{height:100%;}
+    body{margin:0;overflow:hidden;font-family:system-ui,Segoe UI,Roboto,Helvetica,Arial;background:#000}
+    #ui{position:fixed;left:10px;top:10px;z-index:20;background:rgba(0,0,0,0.45);color:#fff;padding:10px;border-radius:8px;font-size:13px;max-width:640px}
+    #centerClick{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:30;padding:14px 20px;background:rgba(0,0,0,0.75);color:#fff;border-radius:10px;font-weight:700;cursor:pointer}
+    #crosshair{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:40;pointer-events:none;display:none}
+    #crosshair:before{content:'';display:block;width:18px;height:18px;border-radius:2px;border:2px solid rgba(255,255,255,0.95);box-sizing:border-box;background:rgba(0,0,0,0.15)}
+    #toast{position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:80;background:rgba(0,0,0,0.7);color:#fff;padding:8px 12px;border-radius:6px;display:none}
+    #bulletTypeDisplay{position:fixed;right:12px;top:50%;transform:translateY(-50%);z-index:60;background:rgba(0,0,0,0.45);color:#fff;padding:12px 16px;border-radius:10px;font-weight:700;text-align:center;width:140px}
+    #playerHud{position:fixed;left:12px;bottom:12px;width:18px;height:240px;background:#300;border-radius:10px;overflow:hidden;box-shadow:0 3px 12px rgba(0,0,0,.6);z-index:40}
+    #playerBar{position:absolute;bottom:0;width:100%;height:100%;background:linear-gradient(#ff4444,#aa0000);transition:height .15s linear}
+    #playerHpText{position:fixed;left:40px;bottom:16px;color:#fff;font-size:12px;opacity:.85}
+    #flash{position:fixed;left:0;top:0;width:100%;height:100%;background:#fff;opacity:0;pointer-events:none;z-index:9999}
+  </style>
+</head>
+<body>
+  <div id="ui"><b>The end.</b></div>
+  <div id="centerClick">Click to play</div>
+  <div id="crosshair"></div>
+  <div id="toast"></div>
+  <div id="bulletTypeDisplay">Bullet: Normal</div>
+  <div id="playerHud"><div id="playerBar"></div></div><div id="playerHpText">HP: 100</div>
+  <div id="flash"></div>
+
+<script src="https://unpkg.com/three@0.158.0/build/three.min.js"></script>
+<script>
+// ============ CORE SCENE ============
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x87ceeb);
+const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.1, 2000); camera.position.set(0,1.6,5);
+const renderer = new THREE.WebGLRenderer({antialias:true}); renderer.setSize(innerWidth, innerHeight); document.body.appendChild(renderer.domElement);
+
+// FIX: dom was undefined in earlier versions
+const dom = renderer.domElement;
+
+window.addEventListener('resize', ()=>{ camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+
+// lights
+const hemi = new THREE.HemisphereLight(0xffffff, 0x444444, 0.9); scene.add(hemi);
+const dir = new THREE.DirectionalLight(0xffffff, 0.6); dir.position.set(5,10,7); scene.add(dir);
+
+// ground
+const groundMat = new THREE.MeshStandardMaterial({color:0x557755});
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(200,200), groundMat); ground.rotation.x = -Math.PI/2; scene.add(ground);
+
+// objects
+const objects = [];
+function addObject(o){ scene.add(o.mesh); objects.push(o); }
+
+function spawnCube(pos,size=1){ const p = pos.clone(); p.y = size/2; const mesh = new THREE.Mesh(new THREE.BoxGeometry(size,size,size), new THREE.MeshStandardMaterial({color:Math.random()*0xffffff})); mesh.position.copy(p); const o = {mesh, vel: new THREE.Vector3(), type:'box', size, mass:2}; addObject(o); }
+function spawnSphere(pos,r=0.6){ const p = pos.clone(); p.y = r; const mesh = new THREE.Mesh(new THREE.SphereGeometry(r,20,16), new THREE.MeshStandardMaterial({color:Math.random()*0xffffff})); mesh.position.copy(p); const o = {mesh, vel: new THREE.Vector3(), type:'sphere', radius:r, mass:1.5, pickup:true}; addObject(o); }
+function spawnWall(pos,w=5,h=2){ const p = pos.clone(); p.y = h/2; const mesh = new THREE.Mesh(new THREE.BoxGeometry(w,h,0.2), new THREE.MeshStandardMaterial({color:0x886644})); mesh.position.copy(p); const o = {mesh, vel:new THREE.Vector3(), type:'wall', width:w, height:h, mass:10}; addObject(o); }
+function spawnSign(pos){ const p = pos.clone(); p.y = 0.6/2; const canvas = document.createElement('canvas'); canvas.width=512; canvas.height=256; const ctx = canvas.getContext('2d'); ctx.fillStyle='#222'; ctx.fillRect(0,0,512,256); ctx.fillStyle='#ff4444'; ctx.font='bold 96px sans-serif'; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText('ULTRAKILL',256,128); const tex = new THREE.CanvasTexture(canvas); const plate = new THREE.Mesh(new THREE.PlaneGeometry(1.2,0.6), new THREE.MeshStandardMaterial({map:tex})); const pole = new THREE.Mesh(new THREE.BoxGeometry(0.08,1.4,0.08), new THREE.MeshStandardMaterial({color:0x444444})); pole.position.set(0,-0.3,0); const g = new THREE.Group(); plate.position.set(0,0.6/2,0); g.add(plate); g.add(pole); g.position.copy(p); const o = {mesh:g, vel:new THREE.Vector3(), type:'sign', mass:3}; addObject(o); }
+function spawnLight(pos){ const p = pos.clone(); p.y += 1.2; const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.12,12,10), new THREE.MeshStandardMaterial({emissive:new THREE.Color(0xffee88), color:0x111111})); const light = new THREE.PointLight(0xffee88, 14, 120, 2); const group = new THREE.Group(); group.add(bulb); group.add(light); group.position.copy(p); const o = {mesh:group, vel:new THREE.Vector3(), type:'light', mass:0, light}; addObject(o); }
+function spawnOctahedron(pos,size=0.6){ const p = pos.clone(); p.y += size*0.9; const geo = new THREE.OctahedronGeometry(size); const mat = new THREE.MeshStandardMaterial({color:Math.random()*0xffffff}); const mesh = new THREE.Mesh(geo,mat); mesh.position.copy(p); const o={mesh,vel:new THREE.Vector3(),type:'octa',size,mass:1.5,spin:true}; addObject(o); }
+
+// bullet/pill color modes
+let pillColorMode = 0;
+function pillColorHex(){ if(pillColorMode===1) return 0xD4AF37; if(pillColorMode===2) return 0x999999; return 0xff88ff; }
+function updateBulletDisplay(){ const el=document.getElementById('bulletTypeDisplay'); const txt = pillColorMode===0? 'Bullet: Normal' : pillColorMode===1? 'Bullet: Gold' : 'Bullet: Grey'; el.textContent = txt; }
+updateBulletDisplay();
+function cycleBulletType(){ pillColorMode = (pillColorMode+1)%3; updateBulletDisplay(); }
+
+// bullets as slow pill projectiles
+const bullets = [];
+let bulletsCollected = 0;
+let bulletSpeed = 22;
+const bulletLife = 4.0;
+
+function spawnPill(pos,length=0.8,radius=0.18,mass=0.5,vel=null){
+  const geo=new THREE.SphereGeometry(radius,16,12);
+  const mat=new THREE.MeshStandardMaterial({color:pillColorHex(),metalness:(pillColorMode===0?0.2:0.6),roughness:(pillColorMode===0?0.6:0.35)});
+  const mesh=new THREE.Mesh(geo,mat);
+  mesh.scale.set(1,1,length/(radius*2));
+  mesh.position.copy(pos);
+  mesh.material.emissive=new THREE.Color(0x220022);
+  if(vel&&vel.lengthSq()>1e-6){ const dir=vel.clone().normalize(); mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,-1),dir); }
+  const o={mesh,vel:new THREE.Vector3(),type:'pill',radius,length,mass,pickup:true}; if(vel) o.vel.copy(vel); addObject(o);
+}
+
+function spawnBullet(){
+  if(document.pointerLockElement !== dom) return;
+  const forward = new THREE.Vector3(0,0,-1).applyQuaternion(camera.quaternion).normalize();
+  const spawnPos = camera.position.clone().add(forward.clone().multiplyScalar(0.4));
+  const projGeo = new THREE.SphereGeometry(0.12,12,10);
+  const projMat = new THREE.MeshStandardMaterial({color:pillColorHex(),emissive:pillColorHex(),metalness:0.4,roughness:0.5});
+  const mesh = new THREE.Mesh(projGeo,projMat);
+  mesh.scale.set(1,1,0.8/(0.12*2));
+  mesh.position.copy(spawnPos);
+  scene.add(mesh);
+  bullets.push({mesh,vel:forward.clone().multiplyScalar(bulletSpeed),life:bulletLife});
+}
+
+// key handlers
+document.addEventListener('keydown',(e)=>{ if(e.code==='Minus' || e.key==='-') cycleBulletType(); });
+
+document.addEventListener('keydown', (e)=>{
+  if(e.code==='Digit1') spawnCube(lookPoint(3));
+  if(e.code==='Digit2') spawnPill(lookPoint(3));
+  if(e.code==='Digit3') spawnCube(lookPoint(3),1.8);
+  if(e.code==='Digit4') spawnCube(lookPoint(3));
+  if(e.code==='Digit5') spawnWall(lookPoint(3));
+  if(e.code==='Digit6') spawnSign(lookPoint(3));
+  if(e.code==='Digit7') spawnOctahedron(lookPoint(3));
+  if(e.code==='Digit8') spawnLight(lookPoint(3));
+});
+
+// ============ INPUT & MOVEMENT ============
+const centerClick = document.getElementById('centerClick'); const crosshair = document.getElementById('crosshair');
+function requestLock(){ try{ dom.focus({preventScroll:true}); dom.requestPointerLock(); } catch(e){} }
+
+centerClick.addEventListener('mousedown', (e)=>{ e.preventDefault(); requestLock(); if(!sequenceStarted) startSequence(); centerClick.style.display = 'none'; document.getElementById('ui').style.display = 'none'; });
+
+dom.addEventListener('contextmenu', e=>{ e.preventDefault(); });
+
+dom.addEventListener('mousedown', (e)=>{
+  e.preventDefault();
+  if(e.button === 2){ handlePickup(); return; }
+  if(e.button === 0){ if(document.pointerLockElement === dom){ spawnBullet(); return; } else { requestLock(); return; } }
+});
+
+function handlePickup(){
+  let nearest = null; let nd = Infinity;
+  for(const o of objects){ if(o.type!=='pill') continue; const d = o.mesh.position.distanceTo(camera.position); if(d < 2 && d < nd){ nd = d; nearest = o; } }
+  if(nearest){ scene.remove(nearest.mesh); const idx = objects.indexOf(nearest); if(idx!==-1) objects.splice(idx,1); bulletsCollected++; }
+}
+
+document.addEventListener('pointerlockchange', ()=>{
+  const locked = document.pointerLockElement===dom;
+  crosshair.style.display = locked ? 'block' : 'none';
+  if(locked){ centerClick.style.display = 'none'; document.getElementById('ui').style.display = 'none'; }
+  else if(!sequenceStarted){ centerClick.style.display = 'block'; document.getElementById('ui').style.display = 'block'; }
+});
+
+let yaw=0,pitch=0; const sens=0.0025; const input={forward:0,right:0}; const camVel=new THREE.Vector3(0,0,0); let camVelY=0; let onGround=true; const standHeight=1.6, crouchHeight=1.0; let crouch=false; let jumpsRemaining = 2; let flying=false; const flySpeed=10; let runPressed=false;
+
+document.addEventListener('mousemove',(e)=>{ if(document.pointerLockElement!==dom) return; yaw-=e.movementX*sens; pitch-=e.movementY*sens; pitch=Math.max(-Math.PI/2,Math.min(Math.PI/2,pitch)); camera.quaternion.setFromEuler(new THREE.Euler(pitch,yaw,0,'YXZ')); });
+
+document.addEventListener('keydown',(e)=>{
+  if(e.code==='KeyW') input.forward=1; if(e.code==='KeyS') input.forward=-1; if(e.code==='KeyA') input.right=-1; if(e.code==='KeyD') input.right=1;
+  if(e.code==='Space'){ if(flying){ camVelY = flySpeed; onGround=false; } else if(jumpsRemaining>0){ camVelY = 5; jumpsRemaining--; onGround=false; } }
+  if(e.code==='ControlLeft' || e.code==='ControlRight'){ if(flying) camVelY = -flySpeed; else crouch=true; }
+  if(e.code==='ShiftLeft' || e.code==='ShiftRight') runPressed = true;
+  if(e.code==='KeyV') flying = !flying;
+});
+
+document.addEventListener('keyup',(e)=>{ if((e.code==='KeyW'&&input.forward===1)||(e.code==='KeyS'&&input.forward===-1)) input.forward=0; if((e.code==='KeyA'&&input.right===-1)||(e.code==='KeyD'&&input.right===1)) input.right=0; if(e.code==='ControlLeft'||e.code==='ControlRight'){ if(flying) camVelY=0; else crouch=false; } if(e.code==='Space'&&flying) camVelY=0; if(e.code==='ShiftLeft'||e.code==='ShiftRight') runPressed=false; });
+
+function lookPoint(d){ return camera.position.clone().add(new THREE.Vector3(0,0,-1).applyQuaternion(camera.quaternion).multiplyScalar(d)); }
+
+// ============ COMETS ============
+const comets = []; const COMET_COUNT = 160; const COMET_AREA = 300;
+function initComets(){ const geom = new THREE.SphereGeometry(0.28,8,6); const mat = new THREE.MeshBasicMaterial({color:0xff6644}); for(let i=0;i<COMET_COUNT;i++){ const c = new THREE.Mesh(geom, mat); resetComet(c,true); scene.add(c); comets.push(c); } }
+function resetComet(c){ const angle = Math.random()*Math.PI*2; const dist = 80 + Math.random()*COMET_AREA; const x = Math.cos(angle)*dist + (Math.random()-0.5)*20; const z = Math.sin(angle)*dist + (Math.random()-0.5)*20; const y = 40 + Math.random()*40; c.position.set(x,y,z); c.userData.vel = new THREE.Vector3(-c.position.x*0.02 + (Math.random()-0.5)*10, -50 - Math.random()*80, -c.position.z*0.02 + (Math.random()-0.5)*10); }
+function updateComets(dt){ for(const c of comets){ c.position.addScaledVector(c.userData.vel, dt); if(c.position.y < -5) resetComet(c); } }
+
+// ============ AUDIO SEQUENCE ============
+const outerSplode = new Audio('Sandbox-OuterSplode.mp3'); const postMusic = new Audio('Sandbox-The-Leaves-Have-Ripped.mp3'); outerSplode.volume = 0.95; postMusic.loop = true; postMusic.volume = 0.8;
+let sequenceStarted = false;
+async function startSequence(){ if(sequenceStarted) return; sequenceStarted = true;
+  const duration = 2500; const start = performance.now(); const skyStart = new THREE.Color(0x87ceeb); const skyEnd = new THREE.Color(0x660000); const groundStart = new THREE.Color(0x557755); const groundEnd = new THREE.Color(0x332222);
+  try{ outerSplode.currentTime = 0; outerSplode.play().catch(()=>{}); }catch(e){}
+  function step(t){ const p = Math.min(1,(t-start)/duration); scene.background = skyStart.clone().lerp(skyEnd, p); groundMat.color.copy(groundStart.clone().lerp(groundEnd, p)); hemi.groundColor = 0x220000; if(p<1) requestAnimationFrame(step); else { initComets(); try{ postMusic.currentTime = 0; postMusic.play().catch(()=>{}); }catch(e){} } }
+  requestAnimationFrame(step);
+}
+
+// ============ BULLET UPDATES ============
+function updateBullets(dt){
+  for(let i=bullets.length-1;i>=0;i--){
+    const b = bullets[i];
+    b.life -= dt;
+    b.mesh.position.addScaledVector(b.vel, dt);
+
+    let collided = false;
+    for(const o of objects){ if(!o.mesh) continue; const d = b.mesh.position.distanceTo(o.mesh.position); if(d < 0.9){ if(o.type==='box' || o.type==='sphere' || o.type==='octa' || o.type==='sign'){ scene.remove(o.mesh); objects.splice(objects.indexOf(o),1); } collided = true; break; } }
+    if(collided){ scene.remove(b.mesh); bullets.splice(i,1); continue; }
+
+    if(b.life <= 0){ const pos = b.mesh.position.clone(); scene.remove(b.mesh); bullets.splice(i,1); spawnPill(pos); }
+  }
+}
+
+// ============ PHYSICS ============
+function resolvePlayerCollisions(){ const playerHalf = new THREE.Vector3(0.3, standHeight/2, 0.3); const playerCenter = new THREE.Vector3(camera.position.x, camera.position.y - (standHeight/2), camera.position.z); const playerMin = playerCenter.clone().sub(playerHalf); const playerMax = playerCenter.clone().add(playerHalf);
+  for(const o of objects){ if(!o.mesh || o.type==='light') continue; const box = new THREE.Box3().setFromObject(o.mesh); const ix = Math.max(0, Math.min(playerMax.x, box.max.x) - Math.max(playerMin.x, box.min.x)); const iy = Math.max(0, Math.min(playerMax.y, box.max.y) - Math.max(playerMin.y, box.min.y)); const iz = Math.max(0, Math.min(playerMax.z, box.max.z) - Math.max(playerMin.z, box.min.z)); if(ix>0 && iy>0 && iz>0){ const minPen = Math.min(ix, iy, iz); if(minPen===iy){ camera.position.y = box.max.y + standHeight; camVelY = 0; onGround = true; jumpsRemaining = 2; } else if(minPen===ix){ camera.position.x += (playerCenter.x > (box.max.x+box.min.x)/2 ? 1:-1)*ix; } else { camera.position.z += (playerCenter.z > (box.max.z+box.min.z)/2 ? 1:-1)*iz; } } }
+}
+
+// ============ MAIN LOOP ============
+const clock = new THREE.Clock();
+function showToast(txt, time=1600){ const t = document.getElementById('toast'); t.textContent = txt; t.style.display='block'; t.style.opacity='1'; setTimeout(()=>{ t.style.transition='opacity 400ms'; t.style.opacity='0'; setTimeout(()=>{ t.style.display='none'; t.style.transition=''; }, 420); }, time); }
+
+function animate(){
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  const forwardVec = new THREE.Vector3(0,0,-1).applyQuaternion(camera.quaternion).setY(0).normalize();
+  const rightVec = new THREE.Vector3(1,0,0).applyQuaternion(camera.quaternion).setY(0).normalize();
+  const desire = new THREE.Vector3();
+  desire.addScaledVector(forwardVec, input.forward);
+  desire.addScaledVector(rightVec, input.right);
+  if(desire.length()>0) desire.normalize();
+
+  const maxSpeed = crouch?2.5:(runPressed?12:6);
+  const airControl = onGround?1:0.5;
+  if(desire.length()>0.001){ const targetVel = desire.multiplyScalar(maxSpeed*airControl); camVel.x = THREE.MathUtils.lerp(camVel.x, targetVel.x, Math.min(1,12*dt)); camVel.z = THREE.MathUtils.lerp(camVel.z, targetVel.z, Math.min(1,12*dt)); }
+  else { camVel.x = THREE.MathUtils.lerp(camVel.x, 0, Math.min(1,6*dt)); camVel.z = THREE.MathUtils.lerp(camVel.z, 0, Math.min(1,6*dt)); }
+
+  if(flying){ camera.position.addScaledVector(new THREE.Vector3(camVel.x, camVelY, camVel.z), dt); }
+  else { camera.position.addScaledVector(new THREE.Vector3(camVel.x, 0, camVel.z), dt); camVelY += -9.82 * dt; camera.position.y += camVelY * dt; const targetBase = crouch ? crouchHeight : standHeight; if(camera.position.y <= targetBase){ camera.position.y = targetBase; camVelY = 0; onGround = true; jumpsRemaining = 2; } else onGround = false; }
+
+  resolvePlayerCollisions();
+  for(const o of objects){ if(o.spin && o.mesh) o.mesh.rotation.y += dt*2.2; }
+  if(comets.length>0) updateComets(dt);
+  updateBullets(dt);
+
+  renderer.render(scene, camera);
+}
+
+animate();
+
+// demo objects
+spawnCube(new THREE.Vector3(0,1,0)); spawnSphere(new THREE.Vector3(2,1,0));
+
+// ============ TESTS ============
+console.assert(Array.isArray(bullets), 'bullets should be an array');
+console.assert(typeof spawnCube === 'function', 'spawnCube should exist');
+console.assert(typeof startSequence === 'function', 'startSequence should exist');
+console.assert(typeof updateBullets === 'function', 'updateBullets should exist');
+console.assert(dom instanceof HTMLElement, 'dom should be defined as renderer.domElement');
+console.assert(typeof spawnPill === 'function', 'spawnPill should exist');
+console.assert(typeof handlePickup === 'function', 'handlePickup should exist');
+
+</script>
+</body>
+</html>
